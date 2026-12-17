@@ -65,6 +65,14 @@ class StereoRig:
         if self.vertical:
             # Transpose so the stacked baseline becomes horizontal for the matcher.
             rect_l, rect_r = cv2.transpose(rect_l), cv2.transpose(rect_r)
+        # SGBM gives no disparity for the first minDisparity + numDisparities columns of the left
+        # image (it needs the whole search range to fit in the right image). Only the first
+        # ~minDisparity of those are really out of the right camera's view, so pad both images
+        # on the left and crop after: on a 2400 px wide image with a wide depth window that
+        # band was over a quarter of the picture, and the side of the stage there lost its depth.
+        pad = max(min_disp, 0) + num_disp
+        rect_l = cv2.copyMakeBorder(rect_l, 0, 0, pad, 0, cv2.BORDER_CONSTANT, value=0)
+        rect_r = cv2.copyMakeBorder(rect_r, 0, 0, pad, 0, cv2.BORDER_CONSTANT, value=0)
         channels = rect_l.shape[2] if rect_l.ndim == 3 else 1
         left = cv2.StereoSGBM_create(
             minDisparity=min_disp, numDisparities=num_disp, blockSize=block,
@@ -79,7 +87,7 @@ class StereoRig:
             wls.setLambda(8000.0)
             wls.setSigmaColor(1.5)
             disp_l = wls.filter(disp_l, rect_l, disparity_map_right=disp_r)
-        disp = disp_l.astype(np.float32) / 16.0  # SGBM output is fixed-point x16
+        disp = disp_l[:, pad:].astype(np.float32) / 16.0  # SGBM output is fixed-point x16
         disp[disp <= min_disp] = np.nan  # out-of-range / unmatched pixels
         return cv2.transpose(disp) if self.vertical else disp
 
